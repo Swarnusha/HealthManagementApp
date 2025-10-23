@@ -1,5 +1,4 @@
-// screens/ProfileScreen.tsx
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import {
   View,
   Text,
@@ -16,14 +15,14 @@ import {
 import * as ImagePicker from "expo-image-picker";
 import { Ionicons } from "@expo/vector-icons";
 import { Picker } from "@react-native-picker/picker";
-import { NativeStackNavigationProp } from "@react-navigation/native-stack";
+import axios from "axios";
 import { useNavigation, useRoute } from "@react-navigation/native";
+import { NativeStackNavigationProp } from "@react-navigation/native-stack";
 
-// Define navigation types
 type RootStackParamList = {
   Login: undefined;
   Dashboard: undefined;
-  Profile: { role?: string };
+  Profile: { userId?: string; role?: string };
   Appointments: undefined;
   MedicalRecords: undefined;
   Prescriptions: undefined;
@@ -37,15 +36,22 @@ type ProfileScreenNavigationProp = NativeStackNavigationProp<
 export default function ProfileScreen() {
   const navigation = useNavigation<ProfileScreenNavigationProp>();
   const route = useRoute<any>();
-  const { role } = route.params || {}; // safe access
+  const { role, userId } = route.params || {};
+
+  const [loading, setLoading] = useState(true);
 
   const [profileImage, setProfileImage] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
+
   const [gender, setGender] = useState("");
   const [age, setAge] = useState("");
   const [height, setHeight] = useState("");
   const [weight, setWeight] = useState("");
+
+  const [specialization, setSpecialization] = useState("");
+  const [licenseId, setLicenseId] = useState("");
+
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
   const [darkTheme, setDarkTheme] = useState(false);
 
@@ -53,91 +59,79 @@ export default function ProfileScreen() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
-  // Pick image from gallery
-  const pickImage = async () => {
-    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (status !== "granted") {
-      Alert.alert(
-        "Permission denied",
-        "Allow access to your gallery to upload profile picture."
-      );
-      return;
-    }
+  // Fetch user profile from backend
+  useEffect(() => {
+    const fetchProfile = async () => {
+      try {
+        const response = await axios.get(
+          `http://192.168.43.252:5000/api/profile/${userId}`
+        );
+        const data = response.data;
 
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 1,
-    });
+        // Fill values if available, otherwise leave blank
+        setName(data.name || "");
+        setEmail(data.email || "");
+        setGender(data.gender || "");
+        setAge(data.age?.toString() || "");
+        setHeight(data.height?.toString() || "");
+        setWeight(data.weight?.toString() || "");
+        setSpecialization(data.specialization || "");
+        setLicenseId(data.licenseId || "");
+        setProfileImage(data.profileImage || null);
+      } catch (error) {
+        console.error("Profile fetch error:", error);
+        Alert.alert("Error", "Failed to load profile data");
+      } finally {
+        setLoading(false);
+      }
+    };
 
-    if (!result.canceled) {
-      setProfileImage(result.assets[0].uri);
+    if (userId) {
+      fetchProfile();
+    } else {
+      setLoading(false);
     }
-  };
+  }, [userId]);
 
-  // Take photo using camera
-  const takePhoto = async () => {
-    const { status } = await ImagePicker.requestCameraPermissionsAsync();
-    if (status !== "granted") {
-      Alert.alert("Permission denied", "Allow access to your camera.");
-      return;
-    }
+  const handleSaveProfile = async () => {
+    try {
+      const updatedData = {
+        name,
+        email,
+        gender,
+        age,
+        height,
+        weight,
+        specialization,
+        licenseId,
+      };
 
-    const result = await ImagePicker.launchCameraAsync({
-      allowsEditing: true,
-      aspect: [1, 1],
-      quality: 1,
-    });
-
-    if (!result.canceled) {
-      setProfileImage(result.assets[0].uri);
+      await axios.put(`http://192.168.43.252:5000/api/profile/${userId}`, updatedData);
+      Alert.alert("Success", "Profile updated successfully!");
+    } catch (error) {
+      console.error("Update error:", error);
+      Alert.alert("Error", "Failed to update profile");
     }
-  };
-
-  const handleSaveProfile = () => {
-    if (!name || !email) {
-      Alert.alert("Error", "Name and Email are required.");
-      return;
-    }
-    if (isNaN(Number(age)) || isNaN(Number(height)) || isNaN(Number(weight))) {
-      Alert.alert("Error", "Age, height, and weight must be numbers.");
-      return;
-    }
-    Alert.alert("Success", "Profile updated successfully!");
-  };
-
-  const handleChangePassword = () => {
-    if (!currentPassword || !newPassword || !confirmPassword) {
-      Alert.alert("Error", "Please fill all password fields.");
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      Alert.alert("Error", "New passwords do not match.");
-      return;
-    }
-    Alert.alert("Success", "Password changed successfully!");
-    setCurrentPassword("");
-    setNewPassword("");
-    setConfirmPassword("");
   };
 
   const handleLogout = () => {
     navigation.navigate("Login");
   };
 
+  if (loading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <Text style={{ fontSize: 18 }}>Loading profile...</Text>
+      </View>
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <ScrollView
-        contentContainerStyle={[
-          styles.container,
-          darkTheme && styles.darkContainer,
-        ]}
-      >
-        {/* Display Role */}
+      <ScrollView contentContainerStyle={styles.container}>
         <Text style={{ fontSize: 16, marginBottom: 10 }}>
           Role: {role ?? "No role passed"}
         </Text>
@@ -151,17 +145,9 @@ export default function ProfileScreen() {
               <Text style={{ color: "#fff" }}>Upload</Text>
             </View>
           )}
-          <View style={styles.cameraButtons}>
-            <TouchableOpacity style={styles.cameraIcon} onPress={pickImage}>
-              <Ionicons name="image" size={24} color="#fff" />
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.cameraIcon} onPress={takePhoto}>
-              <Ionicons name="camera" size={24} color="#fff" />
-            </TouchableOpacity>
-          </View>
         </View>
 
-        {/* Editable Fields */}
+        {/* Input Fields */}
         <TextInput
           placeholder="Name"
           style={styles.input}
@@ -173,100 +159,65 @@ export default function ProfileScreen() {
           style={styles.input}
           value={email}
           onChangeText={setEmail}
-          keyboardType="email-address"
         />
 
-        {/* Gender Picker */}
-        <View style={[styles.input, { padding: 0 }]}>
-          <Picker
-            selectedValue={gender}
-            onValueChange={(itemValue) => setGender(itemValue)}
-            style={{ color: darkTheme ? "#fff" : "#000" }}
-          >
-            <Picker.Item label="Select Gender" value="" />
-            <Picker.Item label="Male" value="male" />
-            <Picker.Item label="Female" value="female" />
-            <Picker.Item label="Other" value="other" />
-          </Picker>
-        </View>
+        {role === "patient" && (
+          <>
+            <Picker
+              selectedValue={gender}
+              onValueChange={setGender}
+              style={styles.input}
+            >
+              <Picker.Item label="Select Gender" value="" />
+              <Picker.Item label="Male" value="male" />
+              <Picker.Item label="Female" value="female" />
+            </Picker>
 
-        <TextInput
-          placeholder="Age"
-          style={styles.input}
-          value={age}
-          onChangeText={setAge}
-          keyboardType="numeric"
-        />
-        <TextInput
-          placeholder="Height (cm)"
-          style={styles.input}
-          value={height}
-          onChangeText={setHeight}
-          keyboardType="numeric"
-        />
-        <TextInput
-          placeholder="Weight (kg)"
-          style={styles.input}
-          value={weight}
-          onChangeText={setWeight}
-          keyboardType="numeric"
-        />
+            <TextInput
+              placeholder="Age"
+              style={styles.input}
+              value={age}
+              onChangeText={setAge}
+              keyboardType="numeric"
+            />
+            <TextInput
+              placeholder="Height (cm)"
+              style={styles.input}
+              value={height}
+              onChangeText={setHeight}
+              keyboardType="numeric"
+            />
+            <TextInput
+              placeholder="Weight (kg)"
+              style={styles.input}
+              value={weight}
+              onChangeText={setWeight}
+              keyboardType="numeric"
+            />
+          </>
+        )}
 
-        {/* Save Profile */}
+        {role === "doctor" && (
+          <>
+            <TextInput
+              placeholder="Specialization"
+              style={styles.input}
+              value={specialization}
+              onChangeText={setSpecialization}
+            />
+            <TextInput
+              placeholder="License ID"
+              style={styles.input}
+              value={licenseId}
+              onChangeText={setLicenseId}
+            />
+          </>
+        )}
+
         <TouchableOpacity style={styles.saveButton} onPress={handleSaveProfile}>
           <Text style={styles.saveButtonText}>Save Profile</Text>
         </TouchableOpacity>
 
-        {/* Change Password */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Change Password</Text>
-          <TextInput
-            placeholder="Current Password"
-            style={styles.input}
-            secureTextEntry
-            value={currentPassword}
-            onChangeText={setCurrentPassword}
-          />
-          <TextInput
-            placeholder="New Password"
-            style={styles.input}
-            secureTextEntry
-            value={newPassword}
-            onChangeText={setNewPassword}
-          />
-          <TextInput
-            placeholder="Confirm New Password"
-            style={styles.input}
-            secureTextEntry
-            value={confirmPassword}
-            onChangeText={setConfirmPassword}
-          />
-          <TouchableOpacity style={styles.saveButton} onPress={handleChangePassword}>
-            <Text style={styles.saveButtonText}>Change Password</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Settings */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Settings</Text>
-          <View style={styles.settingRow}>
-            <Text style={styles.settingText}>Enable Notifications</Text>
-            <Switch
-              value={notificationsEnabled}
-              onValueChange={setNotificationsEnabled}
-            />
-          </View>
-          <View style={styles.settingRow}>
-            <Text style={styles.settingText}>Dark Theme</Text>
-            <Switch value={darkTheme} onValueChange={setDarkTheme} />
-          </View>
-          <View style={styles.settingRow}>
-            <Text style={styles.settingText}>App Version</Text>
-            <Text style={styles.settingText}>1.0.0</Text>
-          </View>
-        </View>
-
-        {/* Logout */}
         <TouchableOpacity style={styles.logoutButton} onPress={handleLogout}>
           <Text style={styles.logoutButtonText}>Logout</Text>
         </TouchableOpacity>
@@ -276,24 +227,25 @@ export default function ProfileScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: { padding: 20, backgroundColor: "#f8f9fa", alignItems: "center", flexGrow: 1 },
-  darkContainer: { backgroundColor: "#1e1e1e" },
-  profileImageWrapper: { position: "relative", marginBottom: 20, alignItems: "center" },
+  container: {
+    padding: 20,
+    backgroundColor: "#f8f9fa",
+    alignItems: "center",
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
+  },
+  profileImageWrapper: { marginBottom: 20 },
   profileImage: { width: 120, height: 120, borderRadius: 60 },
   placeholder: { backgroundColor: "#4CAF50", justifyContent: "center", alignItems: "center" },
-  cameraButtons: { flexDirection: "row", marginTop: 8 },
-  cameraIcon: { backgroundColor: "#4CAF50", borderRadius: 20, padding: 8, marginHorizontal: 5 },
   input: {
     width: "100%",
     padding: 15,
     borderRadius: 12,
     backgroundColor: "#fff",
     marginVertical: 8,
-    fontSize: 16,
-    shadowColor: "#000",
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
   },
   saveButton: {
     backgroundColor: "#4CAF50",
@@ -301,16 +253,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: 50,
     borderRadius: 12,
     marginTop: 20,
-    shadowColor: "#000",
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 2 },
   },
-  saveButtonText: { color: "#fff", fontSize: 18, fontWeight: "bold", textAlign: "center" },
-  section: { width: "100%", marginTop: 30 },
-  sectionTitle: { fontSize: 18, fontWeight: "bold", marginBottom: 10, color: "#333" },
-  settingRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: "#ddd" },
-  settingText: { fontSize: 16, color: "#333" },
-  logoutButton: { backgroundColor: "#e63946", paddingVertical: 15, paddingHorizontal: 50, borderRadius: 12, marginTop: 30, shadowColor: "#000", shadowOpacity: 0.1, shadowRadius: 4, shadowOffset: { width: 0, height: 2 } },
-  logoutButtonText: { color: "#fff", fontSize: 18, fontWeight: "bold", textAlign: "center" },
+  saveButtonText: { color: "#fff", fontSize: 18, fontWeight: "bold" },
+  logoutButton: {
+    backgroundColor: "#e63946",
+    paddingVertical: 15,
+    paddingHorizontal: 50,
+    borderRadius: 12,
+    marginTop: 30,
+  },
+  logoutButtonText: { color: "#fff", fontSize: 18, fontWeight: "bold" },
 });

@@ -1,108 +1,262 @@
-import React, { useState } from "react";
+// screens/MedicalRecordsScreen.tsx
+import React, { useEffect, useState } from "react";
 import {
   View,
   Text,
   TouchableOpacity,
-  StyleSheet,
+  FlatList,
   Alert,
-  ScrollView,
-  Platform,
+  StyleSheet,
+  ActivityIndicator,
 } from "react-native";
-import * as DocumentPicker from "expo-document-picker";
-import * as FileSystem from "expo-file-system";
-import * as Sharing from "expo-sharing";
+import * as ImagePicker from "expo-image-picker";
 import { useRole } from "../context/RoleContext";
+import apiService from "../services/apiService";
 
 export default function MedicalRecordsScreen() {
-  const { role } = useRole();
-  const [file, setFile] = useState<any>(null);
+  const { role, user } = useRole(); // user expected to have .name
+  const [patients, setPatients] = useState<any[]>([]);
+  const [selectedPatient, setSelectedPatient] = useState<string>("");
+  const [records, setRecords] = useState<any[]>([]);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [uploading, setUploading] = useState<boolean>(false);
 
-  const handleFileAction = async () => {
-    if (role === "patient") {
+  // ---------- Helper: show error and log ----------
+  const showError = (title: string, err: any) => {
+    console.error(title, err);
+    const msg = err?.response?.data?.message || err?.message || "Something went wrong";
+    Alert.alert(title, msg);
+  };
+
+  // ---------- Fetch initial data ----------
+  useEffect(() => {
+    const fetchInitial = async () => {
+      setLoading(true);
       try {
-        const result = await DocumentPicker.getDocumentAsync({
-          type: "*/*",
-          copyToCacheDirectory: true,
-        });
-
-        if (result.type === "cancel") {
-          Alert.alert("Cancelled", "No file selected");
-          return;
+        if (role === "patient") {
+          const data = await apiService.get("/medical-records/mine");
+          const recordsArray = Array.isArray(data.records)
+            ? data.records
+            : Array.isArray(data)
+            ? data
+            : data.records || [];
+          setRecords(recordsArray);
+        } else if (role === "doctor") {
+          const data = await apiService.get("/patient");
+          const patientsArray = Array.isArray(data)
+            ? data
+            : Array.isArray(data.data)
+            ? data.data
+            : Array.isArray(data.patients)
+            ? data.patients
+            : data.data || data.patients || [];
+          setPatients(patientsArray);
         }
-
-        setFile(result);
-        Alert.alert("Success", "Medical record uploaded!");
-      } catch (error) {
-        Alert.alert("Error", "Something went wrong while picking the document.");
+      } catch (err) {
+        showError("Failed to fetch data", err);
+      } finally {
+        setLoading(false);
       }
-    } else {
-      try {
-        const fileUri = FileSystem.cacheDirectory + "sample_medical_record.pdf";
-        const downloadUrl =
-          "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf";
+    };
 
-        const downloadResult = await FileSystem.downloadAsync(downloadUrl, fileUri);
+    fetchInitial();
+  }, [role]);
 
-        if (Platform.OS === "web") {
-          // On web, we can’t use expo-sharing, so just show the download URL
-          Alert.alert("Downloaded", `File available at: ${downloadResult.uri}`);
-        } else {
-          if (!(await Sharing.isAvailableAsync())) {
-            Alert.alert("Error", "Sharing not available on this device.");
-            return;
-          }
-          await Sharing.shareAsync(downloadResult.uri);
-        }
-      } catch (error) {
-        Alert.alert("Error", "Failed to download file.");
-        console.error(error);
-      }
+  // ---------- Doctor: fetch selected patient's records ----------
+  const fetchRecordsForPatient = async (patientId: string) => {
+    try {
+      setLoading(true);
+      setSelectedPatient(patientId);
+      const data = await apiService.get(`/patient/medicalrecords/${patientId}`);
+      const recordsArray = Array.isArray(data.records)
+        ? data.records
+        : Array.isArray(data)
+        ? data
+        : data.data?.records || data.records || data.data || [];
+      setRecords(recordsArray);
+    } catch (err) {
+      showError("Failed to fetch patient records", err);
+    } finally {
+      setLoading(false);
     }
   };
 
-  if (!role) {
-    return (
-      <View style={styles.container}>
-        <Text style={styles.title}>Role not set. Please login again.</Text>
-      </View>
-    );
-  }
+  // ---------- Upload helper: request permissions ----------
+  const requestPermissions = async (forCamera: boolean) => {
+    try {
+      if (forCamera) {
+        const cam = await ImagePicker.requestCameraPermissionsAsync();
+        if (cam.status !== "granted") {
+          Alert.alert("Permission needed", "Camera permission is required to take photos.");
+          return false;
+        }
+      } else {
+        const lib = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (lib.status !== "granted") {
+          Alert.alert("Permission needed", "Media library permission is required to pick files.");
+          return false;
+        }
+      }
+      return true;
+    } catch (err) {
+      showError("Permission error", err);
+      return false;
+    }
+  };
 
+  // ---------- Upload file (gallery or camera) ----------
+  const handleUpload = async (source: "camera" | "gallery") => {
+    try {
+      const ok = await requestPermissions(source === "camera");
+      if (!ok) return;
+
+      let result;
+      if (source === "camera") {
+        result = await ImagePicker.launchCameraAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          quality: 0.8,
+        });
+      } else {
+        result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ImagePicker.MediaTypeOptions.Images,
+          quality: 0.8,
+        });
+      }
+
+      if (result.canceled || !result.assets || result.assets.length === 0) return;
+
+      const uri = result.assets[0].uri;
+      if (!uri) {
+        Alert.alert("Upload error", "Selected file has no URI.");
+        return;
+      }
+
+      setUploading(true);
+
+      const name = uri.split("/").pop() || `upload-${Date.now()}`;
+      const formData = new FormData();
+      formData.append("file", {
+        uri,
+        name,
+        type: name.includes(".") ? `image/${name.split(".").pop()}` : "application/octet-stream",
+      } as any);
+
+      if (user?.name) formData.append("patientName", user.name);
+
+      const payload = await apiService.post("/medical-records/upload", formData, true);
+
+      if (payload && (payload.success || payload.record)) {
+        Alert.alert("Success", "Record uploaded successfully!");
+        if (role === "patient") {
+          const updated = await apiService.get("/medical-records/mine");
+          const recordsArray = Array.isArray(updated.records)
+            ? updated.records
+            : Array.isArray(updated)
+            ? updated
+            : updated.data || [];
+          setRecords(recordsArray);
+        }
+      } else {
+        showError("Upload failed", payload || "Unknown response from server");
+      }
+    } catch (err) {
+      showError("Failed to upload record", err);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  // ---------- Render ----------
   return (
-    <ScrollView contentContainerStyle={styles.container}>
+    <View style={styles.container}>
       <Text style={styles.title}>
-        {role === "patient" ? "Upload Medical Records" : "Download Medical Records"}
+        {role === "patient" ? "Upload Medical Records" : "View Medical Records"}
       </Text>
 
-      <TouchableOpacity style={styles.button} onPress={handleFileAction}>
-        <Text style={styles.buttonText}>
-          {role === "patient" ? "Upload File" : "Download File"}
-        </Text>
-      </TouchableOpacity>
+      {loading && <ActivityIndicator size="small" color="#4CAF50" style={{ marginVertical: 8 }} />}
 
-      {file && (
-        <Text style={styles.fileText}>📂 File: {file.name || "Unnamed file"}</Text>
+      {role === "doctor" && (
+        <>
+          <Text style={styles.label}>Select Patient:</Text>
+          {patients.length === 0 ? (
+            <Text style={{ fontStyle: "italic", marginBottom: 8 }}>No patients found</Text>
+          ) : (
+            patients.map((p) => (
+              <TouchableOpacity
+                key={p._id}
+                style={[styles.patientItem, selectedPatient === p._id && styles.selectedPatient]}
+                onPress={() => fetchRecordsForPatient(p._id)}
+              >
+                <Text style={selectedPatient === p._id ? { color: "#fff" } : undefined}>
+                  {p.name}
+                </Text>
+              </TouchableOpacity>
+            ))
+          )}
+        </>
       )}
-    </ScrollView>
+
+      {role === "patient" && (
+        <View style={{ flexDirection: "row", marginVertical: 10 }}>
+          <TouchableOpacity
+            style={[styles.button, { marginRight: 10 }]}
+            onPress={() => handleUpload("gallery")}
+            disabled={uploading}
+          >
+            {uploading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Gallery</Text>}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.button}
+            onPress={() => handleUpload("camera")}
+            disabled={uploading}
+          >
+            {uploading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Camera</Text>}
+          </TouchableOpacity>
+        </View>
+      )}
+
+      <FlatList
+        data={records}
+        keyExtractor={(item) => item._id || item.filePath || Math.random().toString()}
+        renderItem={({ item }) => (
+          <View style={styles.recordCard}>
+            <Text style={{ fontWeight: "600" }}>{item.fileName || item.name || "Record"}</Text>
+            <Text style={{ color: "#555", marginTop: 4 }}>{item.notes || item.mimeType || (item.filePath ?? "")}</Text>
+          </View>
+        )}
+        ListEmptyComponent={<Text style={{ marginTop: 16, fontStyle: "italic" }}>No records found.</Text>}
+        style={{ marginTop: 8 }}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flexGrow: 1,
-    justifyContent: "center",
-    alignItems: "center",
-    padding: 20,
+  container: { flex: 1, padding: 20 },
+  title: { fontSize: 22, fontWeight: "bold", marginBottom: 8 },
+  label: { fontSize: 16, fontWeight: "600", marginBottom: 6 },
+  patientItem: {
+    padding: 10,
+    backgroundColor: "#eee",
+    marginBottom: 6,
+    borderRadius: 6,
   },
-  title: { fontSize: 22, fontWeight: "bold", marginBottom: 20 },
-  button: {
+  selectedPatient: {
     backgroundColor: "#4CAF50",
-    padding: 15,
-    borderRadius: 12,
-    marginTop: 10,
-    width: "80%",
-    alignItems: "center",
   },
-  buttonText: { color: "#fff", fontWeight: "bold", fontSize: 16 },
-  fileText: { marginTop: 10, color: "#333", textAlign: "center" },
+  button: {
+    backgroundColor: "#007bff",
+    padding: 12,
+    borderRadius: 8,
+    alignItems: "center",
+    flex: 1,
+  },
+  buttonText: { color: "#fff", fontWeight: "bold" },
+  recordCard: {
+    padding: 12,
+    backgroundColor: "#f1f1f1",
+    borderRadius: 8,
+    marginBottom: 8,
+  },
 });

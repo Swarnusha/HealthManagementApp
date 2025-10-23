@@ -1,43 +1,43 @@
-// screens/SymptomCheckerScreen.tsx
 import React, { useState } from "react";
-import { View, Text, TextInput, StyleSheet, ScrollView, ActivityIndicator, Alert } from "react-native";
-import CustomButton from "../components/CustomButton"; 
-import { primary, grayLight, lightGreen } from "../constants/colors";
-import { getHealthAdvice } from "../services/aiService";
+import {
+  View,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  ScrollView,
+  StyleSheet,
+  Alert,
+  ActivityIndicator,
+} from "react-native";
+import apiService from "../services/apiService";
 
 export default function SymptomCheckerScreen() {
   const [symptoms, setSymptoms] = useState("");
-  const [advice, setAdvice] = useState("");
+  const [advice, setAdvice] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
   const handleCheckSymptoms = async () => {
     if (!symptoms.trim()) {
-      Alert.alert("Input Required", "Please enter your symptoms");
-      return;
-    }
-    if (symptoms.length > 500) {
-      Alert.alert("Too Long", "Please enter fewer than 500 characters.");
+      Alert.alert("Input required", "Please enter your symptoms.");
       return;
     }
 
     setLoading(true);
-    setAdvice("");
+    setAdvice([]);
 
     try {
-      const prompt = `I am experiencing the following symptoms: ${symptoms}. Please provide health advice and suggestions.`;
-      const result = await getHealthAdvice(prompt);
-      setAdvice(result);
+      const data = await apiService.sendSymptomAdvice(symptoms);
+      if (data.advice && Array.isArray(data.advice)) {
+        setAdvice(data.advice);
+      } else {
+        setAdvice(["No advice available for these symptoms."]);
+      }
     } catch (error) {
-      Alert.alert("Error", "Failed to get AI advice. Please try again.");
       console.error(error);
+      Alert.alert("Error", "Failed to get symptom advice.");
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleClear = () => {
-    setSymptoms("");
-    setAdvice("");
   };
 
   return (
@@ -46,80 +46,82 @@ export default function SymptomCheckerScreen() {
 
       <TextInput
         style={styles.input}
-        placeholder="Enter your symptoms..."
-        multiline
-        numberOfLines={4}
+        placeholder="Enter your symptoms, e.g., cold, cough"
         value={symptoms}
         onChangeText={setSymptoms}
       />
 
-      <CustomButton
-        title={loading ? "Loading..." : "Get Advice"}
+      <TouchableOpacity
+        style={styles.button}
         onPress={handleCheckSymptoms}
         disabled={loading}
-      />
+      >
+        <Text style={styles.buttonText}>
+          {loading ? "Checking..." : "Check Symptoms"}
+        </Text>
+      </TouchableOpacity>
 
-      <CustomButton
-        title="Clear"
-        onPress={handleClear}
-        disabled={loading || (!symptoms && !advice)}
-        style={{ marginTop: 10, backgroundColor: "#f44336" }}
-      />
+      {loading && <ActivityIndicator size="large" color="#4CAF50" style={{ marginTop: 20 }} />}
 
-      {loading && <ActivityIndicator size="large" color={primary} style={{ marginTop: 15 }} />}
-
-      {advice ? (
+      {advice.length > 0 && (
         <View style={styles.adviceContainer}>
-          <Text style={styles.adviceTitle}>AI Health Advice:</Text>
-          <ScrollView style={{ maxHeight: 300 }}>
-            <Text style={styles.adviceText}>{advice}</Text>
-          </ScrollView>
-          <Text style={styles.disclaimer}>
-            This advice is AI-generated and not a substitute for professional medical consultation.
-          </Text>
+          <Text style={styles.adviceTitle}>Advice:</Text>
+          {advice.map((item, index) => (
+            <Text key={index} style={styles.adviceText}>• {item}</Text>
+          ))}
         </View>
-      ) : null}
+      )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    padding: 20,
     flexGrow: 1,
-    backgroundColor: "#fff",
+    alignItems: "center",
+    padding: 20,
   },
   title: {
     fontSize: 24,
     fontWeight: "bold",
-    marginBottom: 20,
-    color: primary,
-    textAlign: "center",
+    marginVertical: 20,
   },
   input: {
-    backgroundColor: grayLight || "#f1f1f1",
-    padding: 15,
-    borderRadius: 12,
+    width: "100%",
+    borderWidth: 1,
+    borderColor: "#ccc",
+    borderRadius: 10,
+    padding: 12,
+    fontSize: 16,
     marginBottom: 15,
-    textAlignVertical: "top",
+  },
+  button: {
+    backgroundColor: "#4CAF50",
+    padding: 15,
+    borderRadius: 10,
+    width: "80%",
+    alignItems: "center",
+    marginBottom: 20,
+  },
+  buttonText: {
+    color: "#fff",
+    fontWeight: "bold",
+    fontSize: 16,
   },
   adviceContainer: {
+    width: "100%",
     marginTop: 20,
-    backgroundColor: lightGreen || "#e8f5e9",
     padding: 15,
-    borderRadius: 12,
+    backgroundColor: "#f4f4f4",
+    borderRadius: 10,
   },
   adviceTitle: {
+    fontSize: 18,
     fontWeight: "bold",
-    marginBottom: 5,
+    marginBottom: 10,
   },
   adviceText: {
-    color: "#333",
-  },
-  disclaimer: {
-    fontSize: 12,
-    color: "#888",
-    marginTop: 10,
-    fontStyle: "italic",
+    fontSize: 16,
+    marginBottom: 5,
   },
 });

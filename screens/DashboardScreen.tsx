@@ -1,159 +1,236 @@
 // screens/DashboardScreen.tsx
 import React, { useEffect, useState } from "react";
-import { View, Text, ScrollView, Dimensions, StyleSheet, ActivityIndicator, Alert } from "react-native";
-import { Card } from "react-native-paper";
-import { LineChart, PieChart } from "react-native-chart-kit";
-import { Ionicons } from "@expo/vector-icons";
+import {
+  View,
+  Text,
+  TouchableOpacity,
+  StyleSheet,
+  FlatList,
+  ScrollView,
+  Linking,
+  Alert,
+  ActivityIndicator,
+  Image,
+  Platform,
+} from "react-native";
 import { useRole } from "../context/RoleContext";
 import { useAppointments } from "../context/AppointmentContext";
 import apiService from "../services/apiService";
+import axios from "axios";
+import * as ImagePicker from "expo-image-picker";
+import { useIsFocused } from "@react-navigation/native";
 
-export default function DashboardScreen() {
+export default function DashboardScreen({ navigation }: any) {
   const { role } = useRole();
   const { appointments } = useAppointments();
-  const screenWidth = Dimensions.get("window").width - 32;
+  const isFocused = useIsFocused();
 
-  const [loading, setLoading] = useState(true);
-  const [weeklySteps, setWeeklySteps] = useState<number[]>([]);
-  const [heartRate, setHeartRate] = useState<number>(0);
-  const [sleepData, setSleepData] = useState({ deep: 0, light: 0, awake: 0 });
+  const [records, setRecords] = useState<any[]>([]);
+  const [patients, setPatients] = useState<any[]>([]);
+  const [loadingRecords, setLoadingRecords] = useState(false);
+  const [loadingPatients, setLoadingPatients] = useState(false);
+  const [prescriptionFile, setPrescriptionFile] = useState<string | null>(null);
+  const [uploadingPrescription, setUploadingPrescription] = useState(false);
+  const [userName, setUserName] = useState("");
+
+  const BACKEND_URL = "http://192.168.43.252:5000";
+
+  // Fetch user info
+  useEffect(() => {
+    const fetchUserData = async () => {
+      const storedData = await apiService.getStoredUser();
+      if (storedData?.user) setUserName(storedData.user.name);
+    };
+    fetchUserData();
+  }, []);
+
+  // Fetch medical records (Patient)
+  const fetchRecords = async () => {
+    if (role !== "patient") return;
+    setLoadingRecords(true);
+    try {
+      const token = await apiService.getStoredToken();
+      const res = await axios.get(`${BACKEND_URL}/api/medicalrecords`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setRecords(res.data.records || res.data || []);
+    } catch (err) {
+      console.error(err);
+      Alert.alert("Error", "Failed to fetch medical records.");
+    } finally {
+      setLoadingRecords(false);
+    }
+  };
+
+  // Fetch patients (Doctor)
+  const fetchPatients = async () => {
+    if (role !== "doctor") return;
+    setLoadingPatients(true);
+    try {
+      const token = await apiService.getStoredToken();
+      const res = await apiService.api.get("/patients", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setPatients(res.data.patients || []);
+    } catch (err: any) {
+      console.error(err);
+      Alert.alert("Error", "Failed to fetch patients.");
+    } finally {
+      setLoadingPatients(false);
+    }
+  };
 
   useEffect(() => {
-    const fetchDashboardData = async () => {
-      try {
-        const token = await apiService.getStoredToken();
-        if (!token) throw new Error("User not logged in");
+    if (isFocused) {
+      fetchRecords();
+      fetchPatients();
+    }
+  }, [isFocused, role]);
 
-        const endpoint = role === "doctor" ? "/doctor/dashboard" : "/patient/dashboard";
+  // Filter appointments
+  const filteredAppointments =
+    role === "patient"
+      ? appointments.filter((appt) => appt.patient === userName || appt.patient === "You")
+      : appointments.filter((appt) => appt.doctor === userName || appt.doctor === "Dr. Smith");
 
-        const res = await apiService.api.get(endpoint, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+  // Upload Prescription
+  const pickImage = async () => {
+    const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (status !== "granted") return Alert.alert("Permission denied");
+    const result = await ImagePicker.launchImageLibraryAsync({ allowsEditing: true, quality: 1 });
+    if (!result.canceled) {
+      setPrescriptionFile(result.assets[0].uri);
+      uploadPrescription(result.assets[0].uri);
+    }
+  };
 
-        setHeartRate(res.data.heartRate || 0);
-        setWeeklySteps(res.data.weeklySteps || []);
-        setSleepData(res.data.sleepData || { deep: 0, light: 0, awake: 0 });
-      } catch (err: any) {
-        console.error("Dashboard fetch failed:", err);
-        Alert.alert("Error", "Failed to load dashboard data.");
-      } finally {
-        setLoading(false);
-      }
-    };
+  const takePhoto = async () => {
+    const { status } = await ImagePicker.requestCameraPermissionsAsync();
+    if (status !== "granted") return Alert.alert("Permission denied");
+    const result = await ImagePicker.launchCameraAsync({ allowsEditing: true, quality: 1 });
+    if (!result.canceled) {
+      setPrescriptionFile(result.assets[0].uri);
+      uploadPrescription(result.assets[0].uri);
+    }
+  };
 
-    if (role) fetchDashboardData();
-  }, [role]);
+  const uploadPrescription = async (uri: string) => {
+    setUploadingPrescription(true);
+    try {
+      const token = await apiService.getStoredToken();
+      const formData = new FormData();
+      formData.append("file", {
+        uri: Platform.OS === "ios" ? uri.replace("file://", "") : uri,
+        name: `prescription-${Date.now()}.jpg`,
+        type: "image/jpeg",
+      } as any);
 
-  if (!role) {
-    return (
-      <View style={styles.centerContainer}>
-        <Text style={styles.title}>Role not set. Please login again.</Text>
-      </View>
-    );
-  }
+      const res = await fetch(`${apiService.API_BASE_URL}/api/prescriptions/upload`, {
+        method: "POST",
+        body: formData,
+        headers: { Authorization: `Bearer ${token}` },
+      });
 
-  if (loading) {
-    return (
-      <View style={styles.centerContainer}>
-        <ActivityIndicator size="large" color="#4CAF50" />
-      </View>
-    );
-  }
+      if (!res.ok) throw new Error("Upload failed");
+      Alert.alert("Success", "Prescription uploaded successfully!");
+    } catch (err) {
+      console.error(err);
+      Alert.alert("Error", "Failed to upload prescription.");
+    } finally {
+      setUploadingPrescription(false);
+    }
+  };
 
-  // For doctors: filter appointments for this doctor
-  const doctorAppointments = appointments.filter(
-    (appt) => appt.doctor === "Dr. Smith" // replace with actual doctor username
-  );
+  const dashboardButtons = role === "patient"
+    ? [
+        { title: "Book Appointment", action: () => navigation.navigate("Appointments") },
+        { title: "Upload Medical Records", action: () => navigation.navigate("MedicalRecords") },
+        { title: "View Prescriptions", action: () => navigation.navigate("Prescriptions") },
+        { title: "Profile", action: () => navigation.navigate("Profile", { role }) },
+        { title: "AI Symptom Checker", action: () => navigation.navigate("SymptomChecker", { patientName: userName }) },
+      ]
+    : [
+        { title: "Profile", action: () => navigation.navigate("Profile", { role }) },
+        { title: "View Appointments", action: () => navigation.navigate("Appointments") },
+        { title: "View Medical Records", action: () => navigation.navigate("MedicalRecords") },
+        { title: uploadingPrescription ? "Uploading..." : "Upload Prescription", action: handleUploadPrescription },
+      ];
+
+  const handleUploadPrescription = () => {
+    if (Platform.OS === "ios") pickImage(); // Simplified for demo
+    else Alert.alert("Choose an option", "Use camera or gallery");
+  };
 
   return (
-    <ScrollView style={styles.container}>
-      <Text style={styles.title}>{role === "doctor" ? "Doctor" : "Patient"} Dashboard</Text>
+    <ScrollView contentContainerStyle={styles.container}>
+      <Text style={styles.title}>{role === "patient" ? "Patient Dashboard" : "Doctor Dashboard"}</Text>
 
-      {/* Quick Stats */}
-      <View style={styles.statsContainer}>
-        <Card style={styles.card}>
-          <Ionicons name="heart" size={28} color="#e63946" />
-          <Text style={styles.statValue}>{heartRate} bpm</Text>
-          <Text style={styles.statLabel}>Heart Rate</Text>
-        </Card>
+      {dashboardButtons.map((btn, idx) => (
+        <TouchableOpacity key={idx} style={styles.button} onPress={btn.action}>
+          <Text style={styles.buttonText}>{btn.title}</Text>
+        </TouchableOpacity>
+      ))}
 
-        <Card style={styles.card}>
-          <Ionicons name="walk" size={28} color="#457b9d" />
-          <Text style={styles.statValue}>
-            {weeklySteps.reduce((a, b) => a + b, 0)}
-          </Text>
-          <Text style={styles.statLabel}>Total Steps</Text>
-        </Card>
-      </View>
+      {role === "doctor" && prescriptionFile && (
+        <Image source={{ uri: prescriptionFile }} style={{ width: 120, height: 120, marginVertical: 10, borderRadius: 8 }} />
+      )}
 
-      {/* Line Chart */}
-      <Card style={styles.chartCard}>
-        <Text style={styles.chartTitle}>Weekly Activity</Text>
-        <LineChart
-          data={{ labels: ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"], datasets: [{ data: weeklySteps }] }}
-          width={screenWidth}
-          height={200}
-          chartConfig={{
-            backgroundColor: "#ffffff",
-            backgroundGradientFrom: "#ffffff",
-            backgroundGradientTo: "#ffffff",
-            color: (opacity = 1) => `rgba(67, 97, 238, ${opacity})`,
-            labelColor: () => "#555",
-          }}
-          bezier
-          style={{ borderRadius: 12 }}
-        />
-      </Card>
+      {/* Appointments */}
+      <Text style={styles.sectionTitle}>Appointments:</Text>
+      {filteredAppointments.length === 0 ? (
+        <Text style={styles.emptyText}>No appointments yet.</Text>
+      ) : (
+        filteredAppointments.map((appt, idx) => (
+          <View key={idx} style={styles.card}>
+            <Text style={{ fontWeight: "600" }}>
+              {role === "patient" ? `Doctor: ${appt.doctor}` : `Patient: ${appt.patient}`}
+            </Text>
+            <Text>Date: {appt.date}</Text>
+          </View>
+        ))
+      )}
 
-      {/* Pie Chart */}
-      <Card style={styles.chartCard}>
-        <Text style={styles.chartTitle}>Sleep Breakdown</Text>
-        <PieChart
-          data={[
-            { name: "Deep Sleep", population: sleepData.deep, color: "#2a9d8f", legendFontColor: "#333", legendFontSize: 14 },
-            { name: "Light Sleep", population: sleepData.light, color: "#e9c46a", legendFontColor: "#333", legendFontSize: 14 },
-            { name: "Awake", population: sleepData.awake, color: "#e76f51", legendFontColor: "#333", legendFontSize: 14 },
-          ]}
-          width={screenWidth}
-          height={200}
-          chartConfig={{ color: () => "#333" }}
-          accessor="population"
-          backgroundColor="transparent"
-          paddingLeft="10"
-          absolute
-        />
-      </Card>
-
-      {/* Doctor Live Appointments */}
-      {role === "doctor" && (
-        <View style={{ marginTop: 20 }}>
-          <Text style={styles.sectionTitle}>Live Appointments</Text>
-          {doctorAppointments.length === 0 ? (
-            <Text>No appointments yet.</Text>
+      {/* Records / Patients */}
+      {role === "patient" && (
+        <>
+          <Text style={styles.sectionTitle}>Medical Records:</Text>
+          {loadingRecords ? <ActivityIndicator size="large" color="#4CAF50" /> : records.length === 0 ? (
+            <Text style={styles.emptyText}>No records found.</Text>
           ) : (
-            doctorAppointments.map((appt, idx) => (
-              <View key={idx} style={styles.apptCard}>
-                <Text>Patient: {appt.patient}</Text>
-                <Text>Date: {appt.date}</Text>
-              </View>
+            records.map((rec, idx) => (
+              <TouchableOpacity
+                key={idx}
+                style={styles.recordCard}
+                onPress={() => Linking.openURL(`${BACKEND_URL}${rec.filePath}`).catch(() => Alert.alert("Error", "Unable to open file"))}
+              >
+                <Text>📄 {rec.fileName}</Text>
+              </TouchableOpacity>
             ))
           )}
-        </View>
+        </>
+      )}
+
+      {role === "doctor" && (
+        <>
+          <Text style={styles.sectionTitle}>Patients:</Text>
+          {loadingPatients ? <ActivityIndicator size="large" color="#4CAF50" /> : patients.length === 0 ? (
+            <Text style={styles.emptyText}>No patients found.</Text>
+          ) : (
+            patients.map((p, idx) => <Text key={idx}>{p.name} ({p.email})</Text>)
+          )}
+        </>
       )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 16, backgroundColor: "#f8f9fa" },
-  centerContainer: { flex: 1, justifyContent: "center", alignItems: "center" },
-  title: { fontSize: 28, fontWeight: "bold", marginBottom: 16, textAlign: "center" },
-  statsContainer: { flexDirection: "row", justifyContent: "space-between", marginBottom: 16 },
-  card: { flex: 1, margin: 4, padding: 16, alignItems: "center" },
-  statValue: { fontSize: 16, fontWeight: "600", marginTop: 8 },
-  statLabel: { color: "gray", marginTop: 4 },
-  chartCard: { marginVertical: 12, padding: 16, borderRadius: 12 },
-  chartTitle: { fontSize: 18, fontWeight: "bold", marginBottom: 8 },
-  sectionTitle: { fontSize: 20, fontWeight: "bold", marginVertical: 12 },
-  apptCard: { width: "100%", backgroundColor: "#f1f1f1", padding: 12, borderRadius: 10, marginVertical: 6 },
+  container: { flexGrow: 1, padding: 20, alignItems: "center", backgroundColor: "#f8f9fa" },
+  title: { fontSize: 24, fontWeight: "bold", marginBottom: 20, textAlign: "center" },
+  button: { backgroundColor: "#4CAF50", padding: 15, marginVertical: 10, borderRadius: 10, width: "80%", alignItems: "center" },
+  buttonText: { color: "#fff", textAlign: "center", fontWeight: "bold" },
+  sectionTitle: { fontWeight: "bold", fontSize: 18, marginTop: 20 },
+  card: { width: "100%", backgroundColor: "#e0f7fa", padding: 12, borderRadius: 8, marginVertical: 4 },
+  emptyText: { fontStyle: "italic", marginVertical: 5 },
+  recordCard: { width: "100%", backgroundColor: "#f4f4f4", padding: 12, borderRadius: 8, marginVertical: 4 },
 });
