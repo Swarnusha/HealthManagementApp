@@ -1,0 +1,32 @@
+# Ignore dependencies (they will be reinstalled on the server)
+node_modules
+
+# Local Expo folders
+.expo
+.expo-shared
+
+# Git stuff
+.git
+.gitignore
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# OS generated files
+.DS_Store
+Thumbs.db
+
+# Android and iOS native projects (EAS rebuilds them)
+android
+ios
+
+# IDE/editor settings
+.vscode
+.idea
+
+# Cache/build artifacts
+dist
+build
